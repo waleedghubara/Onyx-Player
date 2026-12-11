@@ -1,0 +1,65 @@
+name: OnyxPlayer
+options:
+  bundleIdPrefix: tv.onyx
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  defaultConfig: Release
+
+packages:
+  MobileVLCKit:
+    url: https://github.com/showbie/MobileVLCKit-SPM.git
+    exactVersion: 3.7.3
+
+targets:
+  OnyxPlayer:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: OnyxPlayer
+    configFiles:
+      Release: Signing.xcconfig
+      Debug: Signing.xcconfig
+    dependencies:
+      - package: MobileVLCKit
+        product: MobileVLCKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tv.onyx.player
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: "NO"
+        INFOPLIST_KEY_CFBundleDisplayName: "Onyx Player"
+        ENABLE_BITCODE: "NO"
+    info:
+      path: OnyxPlayer/Info.plist
+      properties:
+        CFBundleDisplayName: Onyx Player
+        CFBundleDevelopmentRegion: ar
+        CFBundleLocalizations:
+          - ar
+          - en
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

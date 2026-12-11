@@ -1,0 +1,11 @@
+# Xcode / XcodeGen
+ios/OnyxPlayer.xcodeproj/
+ios/OnyxPlayer/Info.plist
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.p12
+*.p8
+*.mobileprovision
+.DS_Store
