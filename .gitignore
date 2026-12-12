@@ -1,6 +1,10 @@
 # Xcode / XcodeGen
 ios/OnyxPlayer.xcodeproj/
 ios/OnyxPlayer/Info.plist
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
 build/
 DerivedData/
 *.xcarchive
@@ -8,4 +12,9 @@ DerivedData/
 *.p12
 *.p8
 *.mobileprovision
+*.pem
+*.key
+.env
+.env.*
+!.env.example
 .DS_Store
