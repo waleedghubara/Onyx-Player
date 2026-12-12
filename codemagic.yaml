@@ -1,0 +1,247 @@
+workflows:
+  ios-testflight:
+    name: Onyx Player iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    integrations:
+      app_store_connect: App Apple
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+        - pattern: master
+          include: true
+      cancel_previous_builds: true
+
+    environment:
+      groups:
+        - ios-signing
+      vars:
+        BUNDLE_ID: tv.onyx.player
+        MARKETING_VERSION: "1.0.0"
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: tv.onyx.player
+      xcode: latest
+
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          set -e
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate and verify Xcode project
+        script: |
+          set -e
+          cd ios
+          xcodegen generate
+
+          test -f OnyxPlayer.xcodeproj/project.pbxproj
+
+          if ! grep -q "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID;" \
+            OnyxPlayer.xcodeproj/project.pbxproj; then
+            echo "ERROR: Bundle ID does not match $BUNDLE_ID"
+            exit 1
+          fi
+
+          echo "Bundle ID verified: $BUNDLE_ID"
+
+      - name: Configure Xcode signing
+        script: |
+          set -e
+          xcode-project use-profiles
+
+          test -s "$HOME/export_options.plist"
+
+          echo "Export options verified."
+
+          set -o pipefail
+          xcodebuild \
+            -project ios/OnyxPlayer.xcodeproj \
+            -scheme OnyxPlayer \
+            -configuration Release \
+            -showBuildSettings |
+            grep -E \
+              "PRODUCT_BUNDLE_IDENTIFIER =|CODE_SIGN_IDENTITY =|PROVISIONING_PROFILE_SPECIFIER ="
+
+      - name: Determine next build number
+        script: |
+          set -e
+
+          echo "Looking up Onyx Player in App Store Connect..."
+
+          APP_JSON=$(app-store-connect apps list --json \
+            --bundle-id-identifier "$BUNDLE_ID" \
+            --strict-match-identifier)
+
+          APP_STORE_CONNECT_APP_ID=$(
+            printf '%s' "$APP_JSON" |
+            python3 -c '
+          import json
+          import os
+          import sys
+
+          bundle_id = os.environ["BUNDLE_ID"]
+          payload = json.load(sys.stdin)
+          matches = set()
+
+          def collect_apps(value):
+              if isinstance(value, dict):
+                  attributes = value.get("attributes")
+                  if (
+                      isinstance(attributes, dict)
+                      and attributes.get("bundleId") == bundle_id
+                      and str(value.get("id", "")).isdigit()
+                  ):
+                      matches.add(str(value["id"]))
+
+                  for child in value.values():
+                      collect_apps(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      collect_apps(child)
+
+          collect_apps(payload)
+
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"ERROR: Expected one App Store Connect app for {bundle_id}, "
+                  f"found {len(matches)}. Check the app record and API access."
+              )
+          print(matches.pop())
+          '
+          )
+
+          echo "App Store Connect App ID: $APP_STORE_CONNECT_APP_ID"
+          echo "Checking latest TestFlight build..."
+
+          LATEST_BUILD_RAW=$(
+            app-store-connect get-latest-app-store-build-number \
+              "$APP_STORE_CONNECT_APP_ID" 2>&1 || true
+          )
+
+          echo "$LATEST_BUILD_RAW"
+
+          if echo "$LATEST_BUILD_RAW" | grep -qi "Did not find latest build"; then
+            LATEST_BUILD=0
+            echo "No previous build found."
+          else
+            LATEST_BUILD=$(
+              printf '%s\n' "$LATEST_BUILD_RAW" |
+              python3 -c '
+          import re
+          import sys
+
+          raw = sys.stdin.read().strip()
+          lines = [line.strip() for line in raw.splitlines() if line.strip().isdigit()]
+          if lines:
+              print(lines[-1])
+          else:
+              match = re.search(
+                  r"build\s*(?:number)?\s*[:#]?\s*(\d+)",
+                  raw,
+                  re.IGNORECASE,
+              )
+              if match:
+                  print(match.group(1))
+          '
+            )
+
+            if [ -z "$LATEST_BUILD" ]; then
+              echo "ERROR: Could not determine latest build number."
+              exit 1
+            fi
+          fi
+
+          PROJECT_BUILD=$(
+            sed -n 's/.*CURRENT_PROJECT_VERSION: *"\([^"]*\)".*/\1/p' \
+              ios/project.yml |
+            head -n 1
+          )
+
+          if ! [[ "$PROJECT_BUILD" =~ ^[0-9]+$ ]]; then
+            PROJECT_BUILD=1
+          fi
+
+          NEXT_BUILD=$((LATEST_BUILD + 1))
+          if [ "$NEXT_BUILD" -gt "$PROJECT_BUILD" ]; then
+            NEW_BUILD=$NEXT_BUILD
+          else
+            NEW_BUILD=$PROJECT_BUILD
+          fi
+
+          echo "======================================"
+          echo "Bundle ID: $BUNDLE_ID"
+          echo "App Store Connect ID: $APP_STORE_CONNECT_APP_ID"
+          echo "Previous build: $LATEST_BUILD"
+          echo "Project build: $PROJECT_BUILD"
+          echo "New build: $NEW_BUILD"
+          echo "======================================"
+
+          echo "NEW_BUILD=$NEW_BUILD" >> "$CM_ENV"
+
+      - name: Build signed iOS archive
+        script: |
+          set -e
+
+          if [ -z "$NEW_BUILD" ]; then
+            echo "ERROR: NEW_BUILD is empty."
+            exit 1
+          fi
+
+          ARCHIVE_PATH="$CM_BUILD_DIR/build/ios/xcarchive/OnyxPlayer.xcarchive"
+          mkdir -p "$(dirname "$ARCHIVE_PATH")"
+
+          xcodebuild archive \
+            -project ios/OnyxPlayer.xcodeproj \
+            -scheme OnyxPlayer \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$NEW_BUILD"
+
+      - name: Export signed IPA
+        script: |
+          set -e
+
+          ARCHIVE_PATH="$CM_BUILD_DIR/build/ios/xcarchive/OnyxPlayer.xcarchive"
+          EXPORT_PATH="$CM_BUILD_DIR/build/ios/ipa"
+
+          mkdir -p "$EXPORT_PATH"
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$HOME/export_options.plist" \
+            -exportPath "$EXPORT_PATH"
+
+      - name: Verify IPA artifact
+        script: |
+          set -e
+
+          IPA_DIR="$CM_BUILD_DIR/build/ios/ipa"
+          test -d "$IPA_DIR"
+
+          IPA_FILE=$(find "$IPA_DIR" -maxdepth 1 -name "*.ipa" -print -quit)
+
+          if [ -z "$IPA_FILE" ]; then
+            echo "ERROR: No IPA was generated."
+            exit 1
+          fi
+
+          echo "IPA generated successfully:"
+          ls -lh "$IPA_FILE"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
