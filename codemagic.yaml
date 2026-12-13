@@ -22,7 +22,7 @@ workflows:
         - ios-signing
       vars:
         BUNDLE_ID: tv.onyx.player
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "1.0.1"
       ios_signing:
         distribution_type: app_store
         bundle_identifier: tv.onyx.player
