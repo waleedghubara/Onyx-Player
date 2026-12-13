@@ -11,26 +11,20 @@ final class AppState: ObservableObject {
     @Published var serverConnection: ServerConnection? {
         didSet { persistServerConnection() }
     }
-    @Published var liveCategories: [MediaCategory] = []
     @Published var vodCategories: [MediaCategory] = []
     @Published var seriesCategories: [MediaCategory] = []
 
     // Per-category caches
-    @Published var liveByCategory: [String: [LiveChannel]] = [:]
     @Published var vodByCategory: [String: [VodItem]] = [:]
     @Published var seriesByCategory: [String: [SeriesItem]] = [:]
     @Published var loadingCategoryKeys: Set<String> = []
     @Published var categoryErrors: [String: String] = [:]
 
     // Search
-    @Published var allLiveForSearch: [LiveChannel]?
     @Published var allVodForSearch: [VodItem]?
     @Published var allSeriesForSearch: [SeriesItem]?
     @Published var isSearchIndexLoading: Bool = false
     @Published var searchIndexError: String?
-
-    // EPG cache per stream_id
-    @Published var epgByStreamId: [Int: [EpgListing]] = [:]
 
     // Favorites & continue watching
     @Published var favorites: [FavoriteEntry] = [] {
@@ -127,7 +121,7 @@ final class AppState: ObservableObject {
 
         if let favData = UserDefaults.standard.data(forKey: favoritesKey),
            let savedFavs = try? JSONDecoder().decode([FavoriteEntry].self, from: favData) {
-            favorites = savedFavs
+            favorites = savedFavs.filter { $0.kind != .live }
         }
 
         if let cwData = UserDefaults.standard.data(forKey: continueWatchingKey),
@@ -169,7 +163,6 @@ final class AppState: ObservableObject {
               let snap = try? JSONDecoder().decode(CategoryCacheSnapshot.self, from: data),
               snap.tenantCode.caseInsensitiveCompare(tenantCode) == .orderedSame
         else { return }
-        liveCategories = snap.liveCategories
         vodCategories = snap.vodCategories
         seriesCategories = snap.seriesCategories
     }
@@ -178,7 +171,6 @@ final class AppState: ObservableObject {
         guard let fileURL = categoryCacheFileURL(tenantCode: tenantCode) else { return }
         let snap = CategoryCacheSnapshot(
             tenantCode: tenantCode,
-            liveCategories: liveCategories,
             vodCategories: vodCategories,
             seriesCategories: seriesCategories
         )
@@ -258,52 +250,21 @@ final class AppState: ObservableObject {
         catalogError = nil
         defer { isCatalogLoading = false }
 
-        async let lRes = xtreamClient.fetchCategories(hosts: hosts, username: creds.username, password: creds.password, action: "get_live_categories")
         async let vRes = xtreamClient.fetchCategories(hosts: hosts, username: creds.username, password: creds.password, action: "get_vod_categories")
         async let sRes = xtreamClient.fetchCategories(hosts: hosts, username: creds.username, password: creds.password, action: "get_series_categories")
 
-        let l = await lRes
         let v = await vRes
         let s = await sRes
 
-        if l.workingHost == nil && v.workingHost == nil && s.workingHost == nil {
+        if v.workingHost == nil && s.workingHost == nil {
             catalogError = "تعذر الاتصال بالسيرفر"
             return
         }
 
-        liveCategories = l.categories
         vodCategories = v.categories
         seriesCategories = s.categories
-        promoteWorkingHost(l.workingHost ?? v.workingHost ?? s.workingHost)
+        promoteWorkingHost(v.workingHost ?? s.workingHost)
         saveCategoriesToDisk(tenantCode: conn.tenantCode)
-
-        if let firstLive = liveCategories.first {
-            await ensureLiveLoaded(categoryId: firstLive.id)
-        }
-    }
-
-    func ensureLiveLoaded(categoryId: String) async {
-        guard !categoryId.isEmpty, liveByCategory[categoryId] == nil else { return }
-        guard let creds = KeychainStore.loadCredentials(), !orderedCandidateHosts.isEmpty else { return }
-        let loadKey = "live:\(categoryId)"
-        guard !loadingCategoryKeys.contains(loadKey) else { return }
-        loadingCategoryKeys.insert(loadKey)
-        categoryErrors.removeValue(forKey: loadKey)
-        defer { loadingCategoryKeys.remove(loadKey) }
-
-        let targetCat = categoryId == "all" ? nil : categoryId
-        let res = await xtreamClient.fetchLiveChannels(
-            hosts: orderedCandidateHosts,
-            username: creds.username,
-            password: creds.password,
-            categoryId: targetCat
-        )
-        if res.workingHost == nil {
-            categoryErrors[loadKey] = "تعذر الاتصال بالسيرفر"
-            return
-        }
-        promoteWorkingHost(res.workingHost)
-        liveByCategory[categoryId] = res.items
     }
 
     func ensureVodLoaded(categoryId: String) async {
@@ -358,9 +319,6 @@ final class AppState: ObservableObject {
         let loadKey = "\(prefix):\(categoryId)"
         categoryErrors.removeValue(forKey: loadKey)
         switch prefix {
-        case "live":
-            liveByCategory.removeValue(forKey: categoryId)
-            await ensureLiveLoaded(categoryId: categoryId)
         case "vod":
             vodByCategory.removeValue(forKey: categoryId)
             await ensureVodLoaded(categoryId: categoryId)
@@ -378,18 +336,6 @@ final class AppState: ObservableObject {
 
     func categoryError(prefix: String, categoryId: String) -> String? {
         categoryErrors["\(prefix):\(categoryId)"] ?? catalogError
-    }
-
-    var liveSearchPool: [LiveChannel] {
-        if let allLiveForSearch { return allLiveForSearch }
-        var seen = Set<Int>()
-        var result: [LiveChannel] = []
-        for list in liveByCategory.values {
-            for item in list where seen.insert(item.streamId).inserted {
-                result.append(item)
-            }
-        }
-        return result
     }
 
     var vodSearchPool: [VodItem] {
@@ -417,7 +363,7 @@ final class AppState: ObservableObject {
     }
 
     func ensureSearchIndexLoaded(force: Bool = false) async {
-        if !force && allLiveForSearch != nil && allVodForSearch != nil && allSeriesForSearch != nil {
+        if !force && allVodForSearch != nil && allSeriesForSearch != nil {
             return
         }
         guard let creds = KeychainStore.loadCredentials(), !orderedCandidateHosts.isEmpty else { return }
@@ -426,40 +372,22 @@ final class AppState: ObservableObject {
         searchIndexError = nil
         defer { isSearchIndexLoading = false }
 
-        async let lRes = xtreamClient.fetchLiveChannels(hosts: hosts, username: creds.username, password: creds.password, categoryId: nil, timeoutInterval: 60)
         async let vRes = xtreamClient.fetchVodItems(hosts: hosts, username: creds.username, password: creds.password, categoryId: nil, timeoutInterval: 60)
         async let sRes = xtreamClient.fetchSeriesItems(hosts: hosts, username: creds.username, password: creds.password, categoryId: nil, timeoutInterval: 60)
 
-        let l = await lRes
         let v = await vRes
         let s = await sRes
 
-        if l.workingHost != nil { allLiveForSearch = l.items }
         if v.workingHost != nil { allVodForSearch = v.items }
         if s.workingHost != nil { allSeriesForSearch = s.items }
 
-        if l.workingHost == nil && v.workingHost == nil && s.workingHost == nil {
-            if liveSearchPool.isEmpty && vodSearchPool.isEmpty && seriesSearchPool.isEmpty {
+        if v.workingHost == nil && s.workingHost == nil {
+            if vodSearchPool.isEmpty && seriesSearchPool.isEmpty {
                 searchIndexError = "تعذر الاتصال بالسيرفر"
             }
             return
         }
-        promoteWorkingHost(l.workingHost ?? v.workingHost ?? s.workingHost)
-    }
-
-    func loadEpg(for streamId: Int) async -> [EpgListing] {
-        if let cached = epgByStreamId[streamId] {
-            return cached
-        }
-        guard let creds = KeychainStore.loadCredentials(), !orderedCandidateHosts.isEmpty else { return [] }
-        let items = await xtreamClient.fetchShortEpg(
-            hosts: orderedCandidateHosts,
-            username: creds.username,
-            password: creds.password,
-            streamId: streamId
-        )
-        epgByStreamId[streamId] = items
-        return items
+        promoteWorkingHost(v.workingHost ?? s.workingHost)
     }
 
     func fetchSeriesDetail(_ item: SeriesItem) async -> SeriesDetail? {
@@ -472,21 +400,6 @@ final class AppState: ObservableObject {
         )
         promoteWorkingHost(res.workingHost)
         return res.detail
-    }
-
-    func playLive(streamId: Int, title: String) {
-        guard let creds = KeychainStore.loadCredentials() else { return }
-        var urls: [URL] = []
-        for host in orderedCandidateHosts {
-            if let hls = XtreamClient.liveHlsURL(host: host, username: creds.username, password: creds.password, streamId: streamId) {
-                urls.append(hls)
-            }
-            if let ts = XtreamClient.liveTsURL(host: host, username: creds.username, password: creds.password, streamId: streamId) {
-                urls.append(ts)
-            }
-        }
-        guard !urls.isEmpty else { return }
-        activePlayback = PlaybackRequest(title: title, candidateURLs: urls, kind: .live, startPositionSeconds: 0, resumeSeed: nil)
     }
 
     func playVod(streamId: Int, title: String, ext: String, posterURL: String? = nil, startPositionSeconds: Double? = nil) {
@@ -602,26 +515,6 @@ final class AppState: ObservableObject {
         favorites.contains { $0.id == id }
     }
 
-    func toggleLiveFavorite(_ channel: LiveChannel) {
-        if let idx = favorites.firstIndex(where: { $0.id == channel.id }) {
-            favorites.remove(at: idx)
-        } else {
-            favorites.insert(
-                FavoriteEntry(
-                    id: channel.id,
-                    title: channel.name,
-                    kind: .live,
-                    posterURL: channel.iconURL,
-                    liveStreamId: channel.streamId,
-                    vodStreamId: nil,
-                    vodExt: nil,
-                    seriesItem: nil
-                ),
-                at: 0
-            )
-        }
-    }
-
     func toggleVodFavorite(_ item: VodItem) {
         let favId = "vod_\(item.id)"
         if let idx = favorites.firstIndex(where: { $0.id == favId }) {
@@ -633,7 +526,6 @@ final class AppState: ObservableObject {
                     title: item.name,
                     kind: .vod,
                     posterURL: item.posterURL,
-                    liveStreamId: nil,
                     vodStreamId: item.id,
                     vodExt: item.ext,
                     seriesItem: nil
@@ -654,7 +546,6 @@ final class AppState: ObservableObject {
                     title: item.name,
                     kind: .series,
                     posterURL: item.posterURL,
-                    liveStreamId: nil,
                     vodStreamId: nil,
                     vodExt: nil,
                     seriesItem: item
@@ -667,9 +558,7 @@ final class AppState: ObservableObject {
     func openFavorite(_ fav: FavoriteEntry) {
         switch fav.kind {
         case .live:
-            if let streamId = fav.liveStreamId {
-                playLive(streamId: streamId, title: fav.title)
-            }
+            break
         case .vod:
             if let streamId = fav.vodStreamId {
                 playVod(streamId: streamId, title: fav.title, ext: fav.vodExt ?? "mp4", posterURL: fav.posterURL)
@@ -687,7 +576,6 @@ final class AppState: ObservableObject {
         configStore.clearTenant()
         accountExpiredMessage = nil
         clearCaches()
-        liveCategories = []
         vodCategories = []
         seriesCategories = []
         activePlayback = nil
@@ -695,15 +583,12 @@ final class AppState: ObservableObject {
     }
 
     private func clearCaches() {
-        liveByCategory = [:]
         vodByCategory = [:]
         seriesByCategory = [:]
         loadingCategoryKeys = []
         categoryErrors = [:]
-        allLiveForSearch = nil
         allVodForSearch = nil
         allSeriesForSearch = nil
-        epgByStreamId = [:]
     }
 
     func startTelemetry() {

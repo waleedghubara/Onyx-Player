@@ -10,11 +10,6 @@ struct SearchView: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var matchingLive: [LiveChannel] {
-        guard cleanQuery.count >= 2 else { return [] }
-        return Array(appState.liveSearchPool.filter { $0.name.localizedCaseInsensitiveContains(cleanQuery) }.prefix(100))
-    }
-
     private var matchingVod: [VodItem] {
         guard cleanQuery.count >= 2 else { return [] }
         return Array(appState.vodSearchPool.filter { $0.name.localizedCaseInsensitiveContains(cleanQuery) }.prefix(100))
@@ -26,7 +21,7 @@ struct SearchView: View {
     }
 
     private var hasAnyLocalData: Bool {
-        !appState.liveSearchPool.isEmpty || !appState.vodSearchPool.isEmpty || !appState.seriesSearchPool.isEmpty
+        !appState.vodSearchPool.isEmpty || !appState.seriesSearchPool.isEmpty
     }
 
     var body: some View {
@@ -57,32 +52,10 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if cleanQuery.count < 2 {
                     EmptyStateBox(title: "اكتب كلمتين أو حرفين للبحث في كل الأقسام", palette: palette)
-                } else if matchingLive.isEmpty && matchingVod.isEmpty && matchingSeries.isEmpty {
+                } else if matchingVod.isEmpty && matchingSeries.isEmpty {
                     EmptyStateBox(title: "لا توجد نتائج مطابقة", palette: palette)
                 } else {
                     List {
-                        if !matchingLive.isEmpty {
-                            Section("المباشر (\(matchingLive.count))") {
-                                ForEach(matchingLive) { ch in
-                                    Button {
-                                        appState.playLive(streamId: ch.streamId, title: ch.name)
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: "tv")
-                                                .foregroundColor(palette.primary)
-                                            Text(ch.name)
-                                                .foregroundColor(palette.ivory)
-                                                .lineLimit(1)
-                                            Spacer()
-                                            Image(systemName: "play.fill")
-                                                .foregroundColor(palette.primary)
-                                        }
-                                    }
-                                    .listRowBackground(palette.surface)
-                                }
-                            }
-                        }
-
                         if !matchingVod.isEmpty {
                             Section("الأفلام (\(matchingVod.count))") {
                                 ForEach(matchingVod) { vod in

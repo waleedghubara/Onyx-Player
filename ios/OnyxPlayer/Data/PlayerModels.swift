@@ -12,17 +12,8 @@ struct MediaCategory: Identifiable, Hashable, Codable, Sendable {
 
 struct CategoryCacheSnapshot: Codable, Sendable {
     let tenantCode: String
-    let liveCategories: [MediaCategory]
     let vodCategories: [MediaCategory]
     let seriesCategories: [MediaCategory]
-}
-
-struct LiveChannel: Identifiable, Hashable, Codable, Sendable {
-    let id: String
-    let streamId: Int
-    let name: String
-    let categoryId: String
-    let iconURL: String?
 }
 
 struct VodItem: Identifiable, Hashable, Codable, Sendable {
@@ -97,13 +88,6 @@ struct ContinueWatchingEntry: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: TimeInterval
 }
 
-struct EpgListing: Identifiable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let startText: String
-    let endText: String
-}
-
 struct PlaybackRequest: Identifiable, Equatable, Sendable {
     let id = UUID()
     let title: String
@@ -118,7 +102,6 @@ struct FavoriteEntry: Codable, Identifiable, Hashable {
     let title: String
     let kind: PlaybackMediaKind
     let posterURL: String?
-    let liveStreamId: Int?
     let vodStreamId: Int?
     let vodExt: String?
     let seriesItem: SeriesItem?

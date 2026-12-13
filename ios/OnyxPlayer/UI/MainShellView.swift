@@ -1,20 +1,18 @@
 import SwiftUI
 
 private enum PlayerSection: String, CaseIterable, Identifiable {
-    case live = "المباشر"
     case movies = "الأفلام"
     case series = "المسلسلات"
     case search = "البحث"
     case favorites = "المفضلة"
     case settings = "الإعدادات"
 
-    static let iPhoneTabs: [PlayerSection] = [.live, .movies, .series, .favorites, .settings]
+    static let iPhoneTabs: [PlayerSection] = [.movies, .series, .favorites, .settings]
 
     var id: String { rawValue }
 
     var systemImage: String {
         switch self {
-        case .live: return "dot.radiowaves.left.and.right"
         case .movies: return "film"
         case .series: return "tv"
         case .search: return "magnifyingglass"
@@ -29,7 +27,7 @@ struct MainShellView: View {
     let palette: OnyxPalette
 
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var selectedSection: PlayerSection? = .live
+    @State private var selectedSection: PlayerSection? = .movies
 
     var body: some View {
         Group {
@@ -45,14 +43,14 @@ struct MainShellView: View {
                     .navigationTitle(appState.configStore.config?.tenant?.displayName ?? "Onyx Player")
                 } detail: {
                     NavigationStack {
-                        sectionView(selectedSection ?? .live)
+                        sectionView(selectedSection ?? .movies)
                     }
                 }
             } else {
                 TabView(selection: Binding(
                     get: {
-                        let current = selectedSection ?? .live
-                        return current == .search ? .live : current
+                        let current = selectedSection ?? .movies
+                        return current == .search ? .movies : current
                     },
                     set: { selectedSection = $0 }
                 )) {
@@ -90,8 +88,6 @@ struct MainShellView: View {
     @ViewBuilder
     private func sectionView(_ section: PlayerSection) -> some View {
         switch section {
-        case .live:
-            LiveChannelsView(appState: appState, palette: palette)
         case .movies:
             VodCatalogView(appState: appState, palette: palette)
         case .series:

@@ -76,20 +76,6 @@ private struct XtreamCategoryDTO: Decodable {
     }
 }
 
-private struct XtreamLiveDTO: Decodable {
-    let streamId: FlexInt?
-    let name: FlexString?
-    let categoryId: FlexString?
-    let streamIcon: FlexString?
-
-    enum CodingKeys: String, CodingKey {
-        case streamId = "stream_id"
-        case name
-        case categoryId = "category_id"
-        case streamIcon = "stream_icon"
-    }
-}
-
 private struct XtreamVodDTO: Decodable {
     let streamId: FlexInt?
     let name: FlexString?
@@ -149,29 +135,6 @@ private struct XtreamSeriesInfoDTO: Decodable {
 
         struct EpInfoDTO: Decodable {
             let duration: FlexString?
-        }
-    }
-}
-
-private struct XtreamShortEpgDTO: Decodable {
-    let epgListings: [EpgEntryDTO]?
-
-    enum CodingKeys: String, CodingKey {
-        case epgListings = "epg_listings"
-    }
-
-    struct EpgEntryDTO: Decodable {
-        let id: FlexString?
-        let title: FlexString?
-        let start: FlexString?
-        let end: FlexString?
-        let startTimestamp: FlexString?
-        let stopTimestamp: FlexString?
-
-        enum CodingKeys: String, CodingKey {
-            case id, title, start, end
-            case startTimestamp = "start_timestamp"
-            case stopTimestamp = "stop_timestamp"
         }
     }
 }
@@ -323,38 +286,6 @@ final class XtreamClient: Sendable {
         return (items, host)
     }
 
-    func fetchLiveChannels(
-        hosts: [String],
-        username: String,
-        password: String,
-        categoryId: String? = nil,
-        timeoutInterval: TimeInterval = 25
-    ) async -> (items: [LiveChannel], workingHost: String?) {
-        guard let (dtos, host): ([XtreamLiveDTO], String) = await fetchWithHostFailover(
-            hosts: hosts,
-            username: username,
-            password: password,
-            action: "get_live_streams",
-            categoryId: categoryId,
-            timeoutInterval: timeoutInterval
-        ) else {
-            return ([], nil)
-        }
-        let items = dtos.compactMap { dto -> LiveChannel? in
-            let streamId = dto.streamId?.value ?? 0
-            let name = dto.name?.value ?? ""
-            guard streamId > 0, !name.isEmpty else { return nil }
-            return LiveChannel(
-                id: "live_\(streamId)",
-                streamId: streamId,
-                name: name,
-                categoryId: dto.categoryId?.value ?? "",
-                iconURL: dto.streamIcon?.value.nonEmptyOrNil
-            )
-        }
-        return (items, host)
-    }
-
     func fetchVodItems(
         hosts: [String],
         username: String,
@@ -469,72 +400,6 @@ final class XtreamClient: Sendable {
             seasons: seasons
         )
         return (detail, host)
-    }
-
-    func fetchShortEpg(
-        hosts: [String],
-        username: String,
-        password: String,
-        streamId: Int
-    ) async -> [EpgListing] {
-        guard let (dto, _): (XtreamShortEpgDTO, String) = await fetchWithHostFailover(
-            hosts: hosts,
-            username: username,
-            password: password,
-            action: "get_short_epg",
-            extra: ["stream_id": String(streamId), "limit": "2"]
-        ) else {
-            return []
-        }
-
-        return (dto.epgListings ?? []).prefix(2).enumerated().compactMap { idx, entry in
-            let rawTitle = entry.title?.value ?? ""
-            let decodedTitle = Self.decodeBase64OrPlain(rawTitle)
-            guard !decodedTitle.isEmpty else { return nil }
-            let startTxt = Self.formatTimeString(raw: entry.start?.value, epochStr: entry.startTimestamp?.value)
-            let endTxt = Self.formatTimeString(raw: entry.end?.value, epochStr: entry.stopTimestamp?.value)
-            return EpgListing(
-                id: entry.id?.value.nonEmptyOrNil ?? "\(streamId)_\(idx)",
-                title: decodedTitle,
-                startText: startTxt,
-                endText: endTxt
-            )
-        }
-    }
-
-    private static func decodeBase64OrPlain(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        if let data = Data(base64Encoded: trimmed, options: .ignoreUnknownCharacters),
-           let utf8 = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !utf8.isEmpty {
-            return utf8
-        }
-        return trimmed
-    }
-
-    private static func formatTimeString(raw: String?, epochStr: String?) -> String {
-        if let epochStr, let ts = TimeInterval(epochStr), ts > 0 {
-            let date = Date(timeIntervalSince1970: ts)
-            let fmt = DateFormatter()
-            fmt.dateFormat = "HH:mm"
-            return fmt.string(from: date)
-        }
-        if let raw, raw.count >= 16, let space = raw.firstIndex(of: " ") {
-            let afterSpace = raw[raw.index(after: space)...]
-            return String(afterSpace.prefix(5))
-        }
-        return ""
-    }
-
-    static func liveHlsURL(host: String, username: String, password: String, streamId: Int) -> URL? {
-        let base = normalizeHost(host)
-        return URL(string: "\(base)/live/\(encodeSegment(username))/\(encodeSegment(password))/\(streamId).m3u8")
-    }
-
-    static func liveTsURL(host: String, username: String, password: String, streamId: Int) -> URL? {
-        let base = normalizeHost(host)
-        return URL(string: "\(base)/live/\(encodeSegment(username))/\(encodeSegment(password))/\(streamId).ts")
     }
 
     static func vodURL(host: String, username: String, password: String, streamId: Int, ext: String) -> URL? {
