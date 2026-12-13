@@ -79,11 +79,13 @@ final class AppState: ObservableObject {
         if let savedHost = serverConnection?.activeHost {
             let normSaved = XtreamClient.normalizeHost(savedHost)
             if configured.isEmpty || configured.contains(normSaved) {
-                ordered.append(normSaved)
+                ordered.append(contentsOf: XtreamClient.hostCandidates(normSaved))
             }
         }
-        for host in configured where !ordered.contains(host) {
-            ordered.append(host)
+        for host in configured {
+            for candidate in XtreamClient.hostCandidates(host) where !ordered.contains(candidate) {
+                ordered.append(candidate)
+            }
         }
         return ordered
     }

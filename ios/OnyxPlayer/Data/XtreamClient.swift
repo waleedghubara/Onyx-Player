@@ -172,6 +172,18 @@ final class XtreamClient: Sendable {
         return s
     }
 
+    static func hostCandidates(_ raw: String) -> [String] {
+        let normalized = normalizeHost(raw)
+        guard !normalized.isEmpty else { return [] }
+
+        guard normalized.lowercased().hasPrefix("http://") else {
+            return [normalized]
+        }
+
+        let secure = "https://" + normalized.dropFirst("http://".count)
+        return [secure, normalized]
+    }
+
     private func apiURL(
         host: String,
         username: String,
